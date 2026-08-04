@@ -207,6 +207,48 @@ def cmd_discover(args) -> int:
     return 0
 
 
+def cmd_shop(args) -> int:
+    """Mesure ce que le canal Shop rend pour une reference, et en tire des candidats."""
+    from .connectors import registry
+    from .sources.shop_app import ShopDiscovery, analyze, looks_like_the_right_product
+
+    payload = (
+        Path(args.target).read_text(encoding="utf-8")
+        if Path(args.target).exists()
+        else _fetcher(args).get_text(args.target)
+    )
+    hits, report = analyze(payload, args.style_code or "?")
+    print(report.render())
+
+    if args.style_code:
+        matched = [h for h in hits if looks_like_the_right_product(h, args.style_code, args.brand)]
+        print(
+            f"  dont la bonne reference : {len(matched)}"
+            f" (un moteur de recherche rend des approchants)"
+        )
+        hits = matched or hits
+
+    known = {c["domain"] for c in registry.load_candidates()}
+    candidates = ShopDiscovery(brand=args.brand).candidates(hits, known=known)
+    if not candidates:
+        print("\naucun marchand nouveau")
+        return 0
+
+    print(f"\n{len(candidates)} marchands absents de la liste de candidats:")
+    for candidate in candidates:
+        print(f"  {candidate['domain']}")
+
+    if args.append:
+        path = Path(args.append)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["candidates"].extend(candidates)
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"\najoutes a {path} — les sonder avec `discover` avant tout usage")
+    else:
+        print("\n--append <fichier> pour les ajouter a la liste de candidats")
+    return 0
+
+
 def cmd_merchants(args) -> int:
     from .connectors import registry
 
@@ -260,6 +302,15 @@ def build_parser() -> argparse.ArgumentParser:
     discover_cmd.add_argument("--interval", type=float, default=2.0)
     discover_cmd.add_argument("--max-requests", type=int, default=400)
     discover_cmd.set_defaults(func=cmd_discover)
+
+    shop_cmd = subparsers.add_parser(
+        "shop", help="decouvre des marchands via une reponse du canal Shop"
+    )
+    shop_cmd.add_argument("target", help="fichier de reponse sauvegarde, ou URL")
+    shop_cmd.add_argument("--style-code", help="filtre sur la bonne reference")
+    shop_cmd.add_argument("--append", help="ajoute les nouveaux domaines a ce fichier")
+    add_common(shop_cmd)
+    shop_cmd.set_defaults(func=cmd_shop)
 
     merchants_cmd = subparsers.add_parser(
         "merchants", help="etat du registre: exploitables et champs a completer"

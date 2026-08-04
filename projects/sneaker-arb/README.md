@@ -12,7 +12,7 @@ changer en aval.
 python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
 python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
 python3 demo_dashboard.py                    # tableau de bord HTML (donnees synthetiques)
-python3 -m unittest discover -s tests -t .   # 251 tests, stdlib uniquement
+python3 -m unittest discover -s tests -t .   # 280 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -194,6 +194,55 @@ passee: passer une fiche de 14 a 60 jours peut faire basculer une variante de
 
 `merchants` liste exactement ce qui reste a completer, fiche par fiche.
 
+## Decouverte par reference (canal Shop)
+
+`sources/shop_app.py` retourne le sens de la decouverte. Le crawl classique part
+d'une liste de domaines et ratisse des catalogues entiers pour y trouver quelques
+references interessantes. Ici on part de la reference et on demande **qui la vend**.
+
+Le cout passe de « proportionnel a la taille des catalogues » a « proportionnel au
+nombre de references suivies »: deux ordres de grandeur sur le budget de crawl.
+Et une liste de domaines ne contient que les boutiques auxquelles on a pense, alors
+qu'une recherche par reference fait apparaitre des marchands qu'on n'aurait pas
+listes — precisement la ou traine le vieux stock.
+
+Attention au terme: **Shop Pay** est l'accelerateur de paiement et n'expose aucun
+catalogue. C'est le **canal Shop** (shop.app) qui agrege les produits des marchands
+l'ayant active.
+
+```
+python3 -m sneakerarb.cli shop reponse.json --style-code B75806 --brand adidas \
+        --append sneakerarb/data/eu_candidates.json
+```
+
+Deux limites a **mesurer** avant d'y investir, pas a supposer:
+
+1. **La couverture est partielle et biaisee.** Seuls les marchands ayant active le
+   canal y figurent, et l'adoption est plus forte cote DTC et US que chez les
+   multimarques europeennes — qui sont la cible. `CoverageReport` chiffre ce que la
+   reponse contient reellement plutot que de l'esperer.
+2. **La grille de tailles peut manquer.** L'agregateur donne le produit et un prix,
+   pas toujours l'etat de stock par variante. Sans taille, `offers()` ne renvoie
+   rien: la decision se prend taille par taille, et un resultat agrege sert alors a
+   decouvrir, jamais a acheter.
+
+D'ou l'articulation retenue:
+
+```
+references liquides  ->  recherche Shop  ->  domaines qui les ont
+                                          ->  discover  ->  registre
+                                          ->  crawl direct /products.json
+                                              (verite par taille)
+```
+
+Shop dit **ou chercher**, le connecteur direct dit **quoi acheter**.
+
+Un filtre de reference (`looks_like_the_right_product`) ecarte les approchants: un
+moteur de recherche rend volontiers un coloris voisin, et rattacher son prix a la
+cotation d'un autre est exactement l'erreur que le resolveur evite partout ailleurs.
+Les domaines trouves ne sont pas un registre — ils repassent par `discover` comme
+n'importe quel candidat.
+
 ## Structure
 
 ```
@@ -207,8 +256,9 @@ sneakerarb/
   market.py             sources de cotation: fixtures + client StockX
   sales.py              historique de ventes -> liquidite par variante
   dashboard.py          rendu HTML autonome, grille taille par taille
-  cli.py                discover / merchants / calibrate / collect / dashboard
+  cli.py                discover / shop / merchants / calibrate / collect / dashboard
   sources/stockx_web.py collecte d'attente depuis les fiches produit
+  sources/shop_app.py   decouverte de marchands par reference (canal Shop)
   pipeline.py           chaine complete, catalogue -> file de validation
   db.py                 acces SQLite, rollups, signaux
   connectors/
@@ -221,7 +271,7 @@ sneakerarb/
     registry.py         registre marchands, etat de completude
   data/size_charts.json tables de correspondance par marque
   data/eu_candidates.json  ~50 enseignes EU a sonder (non verifiees)
-tests/                  251 tests
+tests/                  280 tests
 demo.py                 effet de la fenetre de retour sur la decision
 demo_pipeline.py        passage de crawl complet sur marchands fictifs
 demo_dashboard.py       tableau de bord d'exemple (ventes synthetiques)
