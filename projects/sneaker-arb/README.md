@@ -11,7 +11,8 @@ changer en aval.
 ```
 python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
 python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
-python3 -m unittest discover -s tests -t .   # 161 tests, stdlib uniquement
+python3 demo_dashboard.py                    # tableau de bord HTML (donnees synthetiques)
+python3 -m unittest discover -s tests -t .   # 221 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -163,6 +164,10 @@ sneakerarb/
   pricing.py            cout d'achat livre et payout net par plateforme
   scoring.py            filtres de liquidite, marge, esperance sous option
   market.py             sources de cotation: fixtures + client StockX
+  sales.py              historique de ventes -> liquidite par variante
+  dashboard.py          rendu HTML autonome, grille taille par taille
+  cli.py                calibrate / collect / dashboard
+  sources/stockx_web.py collecte d'attente depuis les fiches produit
   pipeline.py           chaine complete, catalogue -> file de validation
   db.py                 acces SQLite, rollups, signaux
   connectors/
@@ -172,9 +177,10 @@ sneakerarb/
     sfcc.py             OCAPI, avec jointure des codes de taille
     categories.py       detection du rayon homme/femme/enfant
   data/size_charts.json tables de correspondance par marque
-tests/                  161 tests
+tests/                  221 tests
 demo.py                 effet de la fenetre de retour sur la decision
 demo_pipeline.py        passage de crawl complet sur marchands fictifs
+demo_dashboard.py       tableau de bord d'exemple (ventes synthetiques)
 ```
 
 Aucune dependance externe: stdlib Python 3.11+.
@@ -194,21 +200,81 @@ le scoring dans le sens dangereux (marge surestimee).
 - Les tables de pointures de `data/size_charts.json` se corrigent **la** et nulle
   part ailleurs.
 
-## Point ouvert: d'ou vient le volume de ventes
+## Source d'attente: l'historique de ventes des fiches produit
 
-Les gates de liquidite reposent sur `sales_90d` et `last_sale_days`. L'API publique
-StockX documente clairement bid et ask; le **volume de ventes** l'est beaucoup
-moins. A verifier des le premier appel reel, parce que c'est structurant:
+Les gates de liquidite reposent sur `sales_90d` et `last_sale_days`, que bid et ask
+ne donnent pas. En attendant la cle API, `sources/stockx_web.py` reconstitue ces
+donnees depuis le tableau d'historique d'une fiche produit, et
+`SalesHistoryMarketSource` se substitue au client API dans le pipeline sans rien
+changer en aval.
 
-- Si le volume est expose, `market.py` le mappe deja et rien ne bouge.
-- Sinon il faut le reconstituer: soit depuis notre propre serie `market_snapshot`
-  (rythme de disparition des asks), soit depuis les ventes conclues eBay, qui ont
-  l'avantage d'etre de vraies transactions.
+**A lire avant usage.** StockX interdit le scraping dans ses conditions. Le risque
+n'est pas theorique: une collecte reperee peut faire refuser la demande d'API et
+toucher le compte vendeur, qui est l'actif principal. Volume faible, cadencage a
+6 s par defaut, IP residentielle, et on jette tout des que la cle arrive.
 
-En attendant, `sales_90d = 0` fait echouer la gate et le candidat est ecarte. C'est
-le comportement voulu: mieux vaut ne rien acheter que d'acheter a l'aveugle. Le
-mapping est isole dans `StockXClient._to_variant_market` et `_variant_matches` —
-c'est la seule zone a recalibrer a la reception de la cle.
+**Ce module n'a jamais tourne contre le site reel** — l'environnement de
+developpement n'a pas acces a stockx.com. D'ou le parti pris: aucun chemin JSON en
+dur. Les ventes sont reperees par leur **forme** (un objet portant un montant, une
+date et une taille est une vente, ou qu'il se trouve dans l'arbre). Un chemin devine
+casse au premier remaniement du site; une heuristique de forme survit.
+
+D'ou aussi `calibrate`, a lancer en premier, toujours:
+
+```
+python3 -m sneakerarb.cli calibrate "<url fiche>" --brand adidas
+python3 -m sneakerarb.cli collect   "<url fiche>" --brand adidas --out data/
+python3 -m sneakerarb.cli dashboard data/*.json --out dashboard.html
+```
+
+`calibrate` dit combien d'enregistrements ont ete trouves, a quels chemins, et quel
+style code a ete detecte. Si le compte est nul, l'historique est charge en second
+temps par le navigateur: enregistrer le HTML apres rendu et le passer a la meme
+commande, qui accepte un fichier local aussi bien qu'une URL.
+
+Le style code est **detecte dans la page**, pas saisi a la main: une saisie manuelle
+rattache silencieusement un historique a la mauvaise paire. La valeur trouvee passe
+par le normaliseur, donc une chaine qui ressemble a un code sans en etre un est
+rejetee.
+
+### Le piege de la troncature
+
+Une fiche ne rend qu'un nombre borne de ventes recentes. Sur un modele qui tourne,
+ces ventes couvrent parfois deux semaines et non trois mois: compter les
+enregistrements sur 90 jours sous-estime alors le rythme d'un facteur 4 ou 5, ce qui
+ecrase `p(vente)` et fait rejeter de bons candidats.
+
+Quand l'historique est marque tronque, le rythme est donc calcule sur la fenetre
+reellement observee puis ramene a 90 jours. La colonne `obs.` du tableau de bord
+montre les ventes reellement lues: quand elle est loin sous `ventes 90j`, le volume
+affiche est extrapole.
+
+## Tableau de bord
+
+`python3 demo_dashboard.py` produit un HTML autonome, une section par SKU, une ligne
+par variante. Trois colonnes portent la decision:
+
+- **ventes 90j** et **derniere** disent si la variante est seulement negociable.
+- **prime** compare la mediane de la taille a celle du SKU. C'est la que vit l'edge:
+  au-dessus de 115 %, la taille se paie plus cher que le modele.
+- **verdict** applique exactement les gates du scoring, pour qu'un ecran et une
+  decision ne puissent pas diverger.
+
+Le rendu de demonstration utilise des ventes **synthetiques** et le dit dans un
+bandeau: aucune collecte reelle n'a pu avoir lieu depuis l'environnement de
+developpement.
+
+Ce qu'il rend visible tout de suite, sur le profil de demo:
+
+```
+men:9     ventes= 41  derniere=0 j   mediane=103.32  prime=100%   negociable
+men:12    ventes=  5  derniere=1 j   mediane=123.61  prime=120%   negociable
+men:12.5  ventes=  3  derniere=17 j  mediane=145.92  prime=141%   negociable
+men:13    ventes=  2  derniere=2 j   mediane=160.26  prime=155%   ecartee
+```
+
+La 13 se paie 55 % au-dessus du modele et reste ecartee a deux ventes. C'est la
+tension du tail: la prime y est reelle, la liquidite doit quand meme suivre.
 
 ## Reste a faire
 
@@ -216,7 +282,7 @@ Par ordre de valeur:
 
 1. **Brancher la cle StockX** — le client est ecrit (OAuth2 client-credentials,
    recherche par style code, market data par variante) mais n'a jamais tourne
-   contre l'API reelle. Recalibrer le mapping, puis lever le point ci-dessus.
+   contre l'API reelle. Recalibrer le mapping, puis retirer `sources/stockx_web.py`.
 2. **Marchands reels** — les connecteurs sont testes sur fixtures. Ajouter des
    `MerchantConfig` avec les vraies `return_window_days` (la donnee qui pese le
    plus lourd dans le score) et verifier le format de taille de chaque boutique.

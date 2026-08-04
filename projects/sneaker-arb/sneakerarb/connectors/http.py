@@ -69,13 +69,16 @@ class HttpFetcher:
     _last_request: float = field(default=0.0, repr=False)
 
     def get_json(self, url: str) -> dict | list:
+        return json.loads(self.get_text(url, accept="application/json"))
+
+    def get_text(self, url: str, accept: str = "text/html,application/xhtml+xml") -> str:
         self.budget.charge()
         self._wait()
 
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
             try:
-                return self._request(url)
+                return self._request(url, accept)
             except urllib.error.HTTPError as exc:
                 # 4xx hors 429: la ressource n'existe pas ou est refusee, reessayer
                 # ne fera que consommer du budget.
@@ -96,13 +99,14 @@ class HttpFetcher:
             time.sleep(self.min_interval - elapsed)
         self._last_request = time.monotonic()
 
-    def _request(self, url: str) -> dict | list:
+    def _request(self, url: str, accept: str) -> str:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+            headers={"User-Agent": self.user_agent, "Accept": accept},
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+            charset = response.headers.get_content_charset() or "utf-8"
+            return response.read().decode(charset, errors="replace")
 
 
 @dataclass
@@ -114,6 +118,7 @@ class FixtureFetcher:
     """
 
     payloads: dict[str, dict | list] = field(default_factory=dict)
+    pages: dict[str, str] = field(default_factory=dict)
     requested: list[str] = field(default_factory=list)
 
     def get_json(self, url: str) -> dict | list:
@@ -121,3 +126,9 @@ class FixtureFetcher:
         if url not in self.payloads:
             raise FetchError(f"{url}: absent des fixtures")
         return self.payloads[url]
+
+    def get_text(self, url: str) -> str:
+        self.requested.append(url)
+        if url not in self.pages:
+            raise FetchError(f"{url}: absent des fixtures")
+        return self.pages[url]
