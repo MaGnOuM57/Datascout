@@ -1,0 +1,76 @@
+{
+  "_comment": [
+    "CANDIDATS NON VERIFIES. Cette liste est une entree pour `sneakerarb discover`,",
+    "pas un registre. Elle vient de connaissances generales sur le marche europeen:",
+    "des domaines ont pu changer, fermer, ou migrer de plateforme.",
+    "",
+    "Rien ici n'est utilisable avant d'avoir ete sonde. `discover` garde ce qui",
+    "repond en Shopify ou SFCC et jette le reste, puis ecrit merchants.json.",
+    "",
+    "Le tri par pays sert a repartir les retours: le modele s'use si l'on retourne",
+    "trop chez un meme marchand, donc mieux vaut beaucoup d'enseignes moyennes",
+    "qu'un gros compte."
+  ],
+  "candidates": [
+    {"domain": "shinzo.paris",          "country": "FR", "name": "shinzo"},
+    {"domain": "opiumparis.com",        "country": "FR", "name": "opium"},
+    {"domain": "basket4ballers.com",    "country": "FR", "name": "basket4ballers"},
+    {"domain": "starcowparis.com",      "country": "FR", "name": "starcow"},
+    {"domain": "the-broken-arm.com",    "country": "FR", "name": "broken-arm"},
+    {"domain": "citadium.com",          "country": "FR", "name": "citadium"},
+    {"domain": "courir.com",            "country": "FR", "name": "courir"},
+    {"domain": "footkorner.com",        "country": "FR", "name": "footkorner"},
+
+    {"domain": "asphaltgold.com",       "country": "DE", "name": "asphaltgold"},
+    {"domain": "43einhalb.com",         "country": "DE", "name": "43einhalb"},
+    {"domain": "afew-store.com",        "country": "DE", "name": "afew"},
+    {"domain": "bstn.com",              "country": "DE", "name": "bstn"},
+    {"domain": "overkillshop.com",      "country": "DE", "name": "overkill"},
+    {"domain": "solebox.com",           "country": "DE", "name": "solebox"},
+    {"domain": "keller-x.de",           "country": "DE", "name": "kellerx"},
+    {"domain": "kickz.com",             "country": "DE", "name": "kickz"},
+
+    {"domain": "hanon-shop.com",        "country": "GB", "name": "hanon"},
+    {"domain": "oipolloi.com",          "country": "GB", "name": "oipolloi"},
+    {"domain": "urbanindustry.co.uk",   "country": "GB", "name": "urbanindustry"},
+    {"domain": "consortium.co.uk",      "country": "GB", "name": "consortium"},
+    {"domain": "wellgosh.com",          "country": "GB", "name": "wellgosh"},
+    {"domain": "endclothing.com",       "country": "GB", "name": "end"},
+    {"domain": "sevenstore.com",        "country": "GB", "name": "sevenstore"},
+    {"domain": "aphrodite1994.com",     "country": "GB", "name": "aphrodite"},
+    {"domain": "thehipstore.co.uk",     "country": "GB", "name": "hipstore"},
+    {"domain": "offspring.co.uk",       "country": "GB", "name": "offspring"},
+
+    {"domain": "slamjam.com",           "country": "IT", "name": "slamjam"},
+    {"domain": "sneakers76.com",        "country": "IT", "name": "sneakers76"},
+    {"domain": "nozomistore.it",        "country": "IT", "name": "nozomi"},
+    {"domain": "atipicishop.com",       "country": "IT", "name": "atipici"},
+    {"domain": "suede-store.com",       "country": "IT", "name": "suede"},
+    {"domain": "gaudenziboutique.com",  "country": "IT", "name": "gaudenzi"},
+
+    {"domain": "footdistrict.com",      "country": "ES", "name": "footdistrict"},
+    {"domain": "sivasdescalzo.com",     "country": "ES", "name": "sivasdescalzo"},
+    {"domain": "24kilates.com",         "country": "ES", "name": "24kilates"},
+
+    {"domain": "sneakerbaas.com",       "country": "NL", "name": "sneakerbaas"},
+    {"domain": "afew-store.nl",         "country": "NL", "name": "afew-nl"},
+
+    {"domain": "caliroots.com",         "country": "SE", "name": "caliroots"},
+    {"domain": "sneakersnstuff.com",    "country": "SE", "name": "sns"},
+    {"domain": "nittygritty.se",        "country": "SE", "name": "nittygritty"},
+
+    {"domain": "naked-copenhagen.com",  "country": "DK", "name": "naked"},
+    {"domain": "storm-fashion.dk",      "country": "DK", "name": "storm"},
+
+    {"domain": "footshop.eu",           "country": "CZ", "name": "footshop"},
+    {"domain": "queens.cz",             "country": "CZ", "name": "queens"},
+
+    {"domain": "chmielna20.pl",         "country": "PL", "name": "chmielna20"},
+    {"domain": "sizeer.com",            "country": "PL", "name": "sizeer"},
+
+    {"domain": "worldbox.gr",           "country": "GR", "name": "worldbox"},
+    {"domain": "sneaker10.gr",          "country": "GR", "name": "sneaker10"},
+
+    {"domain": "titolo.ch",             "country": "CH", "name": "titolo"}
+  ]
+}

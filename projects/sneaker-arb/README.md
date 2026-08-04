@@ -12,7 +12,7 @@ changer en aval.
 python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
 python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
 python3 demo_dashboard.py                    # tableau de bord HTML (donnees synthetiques)
-python3 -m unittest discover -s tests -t .   # 221 tests, stdlib uniquement
+python3 -m unittest discover -s tests -t .   # 251 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -153,6 +153,47 @@ rarefaction.
 cher que la marge mensuelle: le plafond est dans le code, pas dans les bonnes
 intentions.
 
+## Registre marchands
+
+Le registre ne se saisit pas a la main. Une liste ecrite de memoire contient des
+domaines morts, des plateformes mal classees et des systemes de taille faux — et
+rien ne le signale avant que les candidats soient errones. Chaque champ deductible
+est donc **constate**, le reste est marque a verifier.
+
+```
+python3 -m sneakerarb.cli discover --out merchants.json   # sonde la liste EU
+python3 -m sneakerarb.cli merchants merchants.json        # etat du registre
+```
+
+`data/eu_candidates.json` fournit ~50 enseignes europeennes (FR, DE, GB, IT, ES, NL,
+SE, DK, CZ, PL, GR, CH) comme **candidats non verifies**. `discover` les sonde,
+garde ce qui repond en Shopify ou SFCC, et jette le reste. Deux a trois requetes par
+domaine: c'est une decouverte, pas un crawl.
+
+Ce qui est detecte:
+
+- **la plateforme** — Shopify par sondage de `/products.json`, SFCC par marqueurs
+  Demandware;
+- **le `site_id` SFCC** — extrait des URLs `/on/demandware.store/Sites-X-Site/`,
+  jamais devine;
+- **le systeme de taille** — echantillonne sur de vraies valeurs d'option. Des
+  valeurs `42 / 43 1/3 / 44` donnent EU avec certitude. Des valeurs `8 / 9 / 10`
+  peuvent etre UK ou US: la detection renvoie UNKNOWN et **le marchand est exclu du
+  crawl** jusqu'a verification manuelle. Une boutique UK lue en EU decale toutes les
+  pointures et produit des achats faux, silencieusement.
+
+Ce qui ne l'est pas: **`return_window_days`**, qui vit dans les CGV. Il reste au
+minimum legal UE (14 jours) et marque non verifie. C'est volontairement conservateur
+— sous-estimer la fenetre sous-estime `p(vente)` donc l'esperance: on manque des
+trades, on n'en prend pas de mauvais.
+
+C'est pourtant l'entree qui pese le plus lourd dans tout le systeme. Relever la vraie
+duree chez chaque enseigne est le travail manuel qui rapporte le plus par minute
+passee: passer une fiche de 14 a 60 jours peut faire basculer une variante de
+« a perte » a « achat ».
+
+`merchants` liste exactement ce qui reste a completer, fiche par fiche.
+
 ## Structure
 
 ```
@@ -166,7 +207,7 @@ sneakerarb/
   market.py             sources de cotation: fixtures + client StockX
   sales.py              historique de ventes -> liquidite par variante
   dashboard.py          rendu HTML autonome, grille taille par taille
-  cli.py                calibrate / collect / dashboard
+  cli.py                discover / merchants / calibrate / collect / dashboard
   sources/stockx_web.py collecte d'attente depuis les fiches produit
   pipeline.py           chaine complete, catalogue -> file de validation
   db.py                 acces SQLite, rollups, signaux
@@ -176,8 +217,11 @@ sneakerarb/
     shopify.py          /products.json par variante
     sfcc.py             OCAPI, avec jointure des codes de taille
     categories.py       detection du rayon homme/femme/enfant
+    discovery.py        detection de plateforme et de systeme de taille
+    registry.py         registre marchands, etat de completude
   data/size_charts.json tables de correspondance par marque
-tests/                  221 tests
+  data/eu_candidates.json  ~50 enseignes EU a sonder (non verifiees)
+tests/                  251 tests
 demo.py                 effet de la fenetre de retour sur la decision
 demo_pipeline.py        passage de crawl complet sur marchands fictifs
 demo_dashboard.py       tableau de bord d'exemple (ventes synthetiques)
@@ -283,9 +327,9 @@ Par ordre de valeur:
 1. **Brancher la cle StockX** — le client est ecrit (OAuth2 client-credentials,
    recherche par style code, market data par variante) mais n'a jamais tourne
    contre l'API reelle. Recalibrer le mapping, puis retirer `sources/stockx_web.py`.
-2. **Marchands reels** — les connecteurs sont testes sur fixtures. Ajouter des
-   `MerchantConfig` avec les vraies `return_window_days` (la donnee qui pese le
-   plus lourd dans le score) et verifier le format de taille de chaque boutique.
+2. **Passer le registre en production** — lancer `discover` sur la liste EU, puis
+   relever les `return_window_days` reelles dans les CGV. C'est le travail manuel
+   qui rapporte le plus par minute passee.
 3. **Diff de sitemap** — aujourd'hui le crawl pagine le catalogue. Detecter les
    changements de prix/stock par diff de sitemap divise le nombre de requetes d'un
    ordre de grandeur, donc le budget.

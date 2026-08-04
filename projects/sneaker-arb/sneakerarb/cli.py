@@ -168,6 +168,53 @@ def cmd_dashboard(args) -> int:
     return 0
 
 
+def cmd_discover(args) -> int:
+    from .connectors import registry
+    from .connectors.discovery import dump_registry, probe, to_registry_entry
+
+    fetcher = _fetcher(args)
+    candidates = (
+        [{"domain": d, "country": "??", "name": ""} for d in args.domains]
+        if args.domains
+        else list(registry.load_candidates(args.candidates))
+    )
+
+    entries, unusable = [], 0
+    for candidate in candidates:
+        result = probe(candidate["domain"], fetcher)
+        print(result.render())
+        if not result.usable and not result.platform:
+            unusable += 1
+            continue
+        try:
+            entries.append(
+                to_registry_entry(
+                    result, country=candidate.get("country", "??"), name=candidate.get("name", "")
+                )
+            )
+        except ValueError:
+            unusable += 1
+
+    Path(args.out).write_text(dump_registry(entries), encoding="utf-8")
+    print(f"\n{len(entries)} marchands retenus, {unusable} ecartes -> {args.out}")
+    print(
+        "\nDeux champs restent a remplir a la main pour chaque fiche:\n"
+        "  return_window_days  — dans les CGV. C'est l'entree qui pese le plus lourd\n"
+        "                        dans le score: 60 j valent mieux que 5 EUR d'ecart.\n"
+        "  size_system         — quand la detection n'a pas tranche. Une boutique UK\n"
+        "                        lue en EU decale toutes les pointures."
+    )
+    return 0
+
+
+def cmd_merchants(args) -> int:
+    from .connectors import registry
+
+    entries = registry.load(args.path)
+    print(registry.report(entries))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sneakerarb", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -203,6 +250,22 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard_cmd.add_argument("--title", default="Liquidite par variante")
     dashboard_cmd.add_argument("--note")
     dashboard_cmd.set_defaults(func=cmd_dashboard)
+
+    discover_cmd = subparsers.add_parser(
+        "discover", help="sonde des domaines et genere le registre marchands"
+    )
+    discover_cmd.add_argument("domains", nargs="*", help="domaines a sonder (defaut: la liste EU)")
+    discover_cmd.add_argument("--candidates", help="fichier de candidats alternatif")
+    discover_cmd.add_argument("--out", default="merchants.json")
+    discover_cmd.add_argument("--interval", type=float, default=2.0)
+    discover_cmd.add_argument("--max-requests", type=int, default=400)
+    discover_cmd.set_defaults(func=cmd_discover)
+
+    merchants_cmd = subparsers.add_parser(
+        "merchants", help="etat du registre: exploitables et champs a completer"
+    )
+    merchants_cmd.add_argument("path", default="merchants.json", nargs="?")
+    merchants_cmd.set_defaults(func=cmd_merchants)
 
     return parser
 
