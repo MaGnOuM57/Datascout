@@ -36,7 +36,7 @@ def fetcher(products=None, html=None):
     payloads = {}
     pages = {}
     if products is not None:
-        payloads["https://shop.example/products.json?limit=5"] = products
+        payloads["https://shop.example/products.json?limit=25"] = products
     if html is not None:
         pages["https://shop.example"] = html
     return FixtureFetcher(payloads=payloads, pages=pages)
@@ -146,7 +146,7 @@ class TestToConfig(unittest.TestCase):
             "products": [
                 {
                     "options": [{"name": "Size", "position": 1}],
-                    "variants": [{"option1": "8"}, {"option1": "9"}],
+                    "variants": [{"option1": "8"}, {"option1": "9"}, {"option1": "10"}],
                 }
             ]
         }
@@ -189,7 +189,8 @@ class TestRegistry(unittest.TestCase):
     def test_unverified_size_system_blocks_the_crawl(self):
         products = {
             "products": [
-                {"options": [{"name": "Size", "position": 1}], "variants": [{"option1": "8"}]}
+                {"options": [{"name": "Size", "position": 1}],
+                 "variants": [{"option1": "8"}, {"option1": "9"}, {"option1": "10"}]}
             ]
         }
         result = probe("shop.example", fetcher(products=products))
@@ -236,6 +237,81 @@ class TestRegistry(unittest.TestCase):
         payload = json.loads(dump_registry([to_registry_entry(result)]))
         self.assertIn("_comment", payload)
         self.assertEqual(len(payload["merchants"]), 1)
+
+
+
+
+class TestHeaderDetection(unittest.TestCase):
+    def test_shopify_detected_from_headers_when_html_is_silent(self):
+        # Cas reel: des boutiques Shopify a theme personnalise etaient classees
+        # "plateforme non reconnue" parce qu'aucun marqueur HTML ne sortait.
+        f = FixtureFetcher(
+            pages={"https://shop.example": "<html>boutique</html>"},
+            headers={"https://shop.example": {"x-shopid": "12345"}},
+        )
+        result = probe("shop.example", f)
+        self.assertEqual(result.platform, "shopify")
+        self.assertIn("en-tetes shopify", result.evidence)
+
+    def test_powered_by_header(self):
+        f = FixtureFetcher(
+            pages={"https://shop.example": "<html></html>"},
+            headers={"https://shop.example": {"powered-by": "Shopify"}},
+        )
+        self.assertEqual(probe("shop.example", f).platform, "shopify")
+
+    def test_broadened_html_markers(self):
+        for marker in ("shopify-digital-wallet", "/cdn/shop/", "window.Shopify"):
+            with self.subTest(marker=marker):
+                f = FixtureFetcher(pages={"https://shop.example": f"<html>{marker}</html>"})
+                self.assertEqual(probe("shop.example", f).platform, "shopify")
+
+
+class TestWwwFallback(unittest.TestCase):
+    def test_falls_back_to_www_when_the_bare_domain_fails(self):
+        # Cas reel: hanon-shop.com a un certificat valide seulement pour www.
+        f = FixtureFetcher(
+            payloads={"https://www.shop.example/products.json?limit=25": SHOPIFY_PRODUCTS}
+        )
+        result = probe("shop.example", f)
+        self.assertEqual(result.platform, "shopify")
+        self.assertEqual(result.domain, "www.shop.example")
+        self.assertIn("via www.", result.evidence)
+
+    def test_bare_domain_wins_when_it_works(self):
+        result = probe("shop.example", fetcher(products=SHOPIFY_PRODUCTS))
+        self.assertEqual(result.domain, "shop.example")
+        self.assertNotIn("via www.", result.evidence)
+
+    def test_a_www_candidate_also_tries_the_bare_domain(self):
+        f = FixtureFetcher(
+            payloads={"https://shop.example/products.json?limit=25": SHOPIFY_PRODUCTS}
+        )
+        self.assertEqual(probe("www.shop.example", f).platform, "shopify")
+
+    def test_both_failing_keeps_the_original_domain(self):
+        result = probe("shop.example", FixtureFetcher())
+        self.assertEqual(result.domain, "shop.example")
+        self.assertFalse(result.reachable)
+
+
+class TestClothingSizesAreIgnored(unittest.TestCase):
+    def test_apparel_letters_do_not_pollute_the_sample(self):
+        products = {
+            "products": [
+                {
+                    "options": [{"name": "Taille", "position": 1}],
+                    "variants": [{"option1": "S"}, {"option1": "M"}, {"option1": "L"}],
+                },
+                {
+                    "options": [{"name": "Taille", "position": 1}],
+                    "variants": [{"option1": "42"}, {"option1": "43"}],
+                },
+            ]
+        }
+        result = probe("shop.example", fetcher(products=products))
+        self.assertNotIn("S", result.size_values)
+        self.assertEqual(result.size_system, SizeSystem.EU)
 
 
 if __name__ == "__main__":

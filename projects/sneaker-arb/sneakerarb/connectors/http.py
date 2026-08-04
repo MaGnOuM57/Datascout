@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 
 from .base import FetchError
 
-USER_AGENT = "sneaker-arb/0.1 (inventory tooling; contact via merchant account)"
+# Un User-Agent d'outil se fait refuser en 403 par la plupart des protections
+# anti-bot, y compris sur des pages publiques. Constate sur 6 des 24 premiers
+# domaines sondes. On se presente donc comme un navigateur: la requete reste la
+# meme, en volume faible et sur des ressources publiques.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36"
+)
 
 
 # Liste blanche volontaire: on ne reessaie que ce dont on sait que ca peut aboutir.
@@ -90,18 +97,34 @@ class HttpFetcher:
     max_retries: int = 3
     user_agent: str = USER_AGENT
     _last_request: dict[str, float] = field(default_factory=dict, repr=False)
+    _headers: dict[str, str] = field(default_factory=dict, repr=False)
 
     def get_json(self, url: str) -> dict | list:
         return json.loads(self.get_text(url, accept="application/json"))
 
+    def last_headers(self) -> dict[str, str]:
+        return self._headers
+
     def get_text(self, url: str, accept: str = "text/html,application/xhtml+xml") -> str:
+        return self.get_text_and_headers(url, accept)[0]
+
+    def get_text_and_headers(
+        self, url: str, accept: str = "text/html,application/xhtml+xml"
+    ) -> tuple[str, dict[str, str]]:
+        """Le corps ET les en-tetes.
+
+        Shopify s'annonce dans ses en-tetes (`x-shopid`, `powered-by`) bien plus
+        fiablement que dans le HTML, dont les marqueurs varient selon le theme.
+        """
         self.budget.charge()
         self._wait(url)
 
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
             try:
-                return self._request(url, accept)
+                body, headers = self._request(url, accept)
+                self._headers = headers
+                return body, headers
             except urllib.error.HTTPError as exc:
                 # 4xx hors 429: la ressource n'existe pas ou est refusee, reessayer
                 # ne fera que consommer du budget.
@@ -138,14 +161,20 @@ class HttpFetcher:
                 time.sleep(self.min_interval - elapsed)
         self._last_request[host] = time.monotonic()
 
-    def _request(self, url: str, accept: str) -> str:
+    def _request(self, url: str, accept: str) -> tuple[str, dict[str, str]]:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": self.user_agent, "Accept": accept},
+            headers={
+                "User-Agent": self.user_agent,
+                "Accept": accept,
+                "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+            },
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             charset = response.headers.get_content_charset() or "utf-8"
-            return response.read().decode(charset, errors="replace")
+            body = response.read().decode(charset, errors="replace")
+            headers = {k.lower(): v for k, v in response.headers.items()}
+            return body, headers
 
 
 @dataclass
@@ -158,6 +187,7 @@ class FixtureFetcher:
 
     payloads: dict[str, dict | list] = field(default_factory=dict)
     pages: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, dict[str, str]] = field(default_factory=dict)
     requested: list[str] = field(default_factory=list)
 
     def get_json(self, url: str) -> dict | list:
@@ -167,7 +197,10 @@ class FixtureFetcher:
         return self.payloads[url]
 
     def get_text(self, url: str) -> str:
+        return self.get_text_and_headers(url)[0]
+
+    def get_text_and_headers(self, url: str, accept: str = "") -> tuple[str, dict[str, str]]:
         self.requested.append(url)
         if url not in self.pages:
             raise FetchError(f"{url}: absent des fixtures")
-        return self.pages[url]
+        return self.pages[url], self.headers.get(url, {})

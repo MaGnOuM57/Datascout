@@ -178,7 +178,7 @@ def sfcc_connector(products, **config_kwargs):
     root = f"{BASE}/s/shop/dw/shop/v21_3"
     ids = ",".join(p["id"] for p in products)
     payloads = {
-        f"{root}/product_search?q=&count=200&start=0": {
+        f"{root}/product_search?q=sneakers&count=200&start=0": {
             "hits": [{"product_id": p["id"]} for p in products],
             "total": len(products),
         },
@@ -235,7 +235,7 @@ class TestSFCC(unittest.TestCase):
         products = [sfcc_product(id=f"CODE-{i:03d}") for i in range(30)]
         root = f"{BASE}/s/shop/dw/shop/v21_3"
         payloads = {
-            f"{root}/product_search?q=&count=200&start=0": {
+            f"{root}/product_search?q=sneakers&count=200&start=0": {
                 "hits": [{"product_id": p["id"]} for p in products],
                 "total": 30,
             }

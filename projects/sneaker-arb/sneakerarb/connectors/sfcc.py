@@ -54,6 +54,10 @@ class SFCCConnector(Connector):
     # -- recherche -----------------------------------------------------------
 
     def _iter_product_ids(self) -> Iterator[str]:
+        # Plusieurs termes de recherche ramenent forcement des produits communs.
+        # Sans dedoublonnage, la meme variante serait offerte, cotee et enregistree
+        # plusieurs fois - et la serie de stock compterait des marchands fantomes.
+        seen: set[str] = set()
         for refinement in self._search_refinements():
             start = 0
             while True:
@@ -74,7 +78,8 @@ class SFCCConnector(Connector):
 
                 for hit in hits:
                     product_id = hit.get("product_id") or hit.get("id")
-                    if product_id:
+                    if product_id and str(product_id) not in seen:
+                        seen.add(str(product_id))
                         yield str(product_id)
 
                 start += len(hits)
@@ -87,7 +92,9 @@ class SFCCConnector(Connector):
     def _search_refinements(self) -> list[str]:
         if self.config.collections:
             return [f"refine=cgid={handle}" for handle in self.config.collections]
-        return ["q="]
+        # Une recherche vide ne renvoie rien chez la plupart des deploiements:
+        # constate sur courir.com, qui repondait 0 produit malgre un site_id valide.
+        return [f"q={term}" for term in ("sneakers", "chaussures", "shoes")]
 
     # -- produits ------------------------------------------------------------
 

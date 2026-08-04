@@ -36,7 +36,22 @@ EU_MINIMUM_RETURN_DAYS = 14
 
 _DEMANDWARE_SITE = re.compile(r"/on/demandware\.store/Sites-([A-Za-z0-9_-]+)-Site")
 _DEMANDWARE_MARKERS = ("demandware", "dwvar_", "/on/demandware.static/")
-_SHOPIFY_MARKERS = ("cdn.shopify.com", "shopify-features", "myshopify.com", "Shopify.theme")
+
+# Marqueurs HTML elargis: les premiers sondages ont classe "non reconnues" des
+# boutiques Shopify avec un theme personnalise ou un CDN propre.
+_SHOPIFY_MARKERS = (
+    "cdn.shopify.com", "shopify-features", "myshopify.com", "Shopify.theme",
+    "shopify-digital-wallet", "Shopify.shop", "/cdn/shop/", "shopifycloud",
+    "window.Shopify", "shopify-payment-button",
+)
+
+# Les en-tetes sont bien plus fiables que le HTML: le theme peut tout masquer,
+# l'infrastructure non.
+_SHOPIFY_HEADERS = ("x-shopid", "x-shopify-stage", "x-shardid", "x-storefront-renderer-rendered")
+
+# On echantillonne large: `limit=5` tombait souvent sur les 5 derniers produits
+# ajoutes, qui peuvent tous etre des vetements.
+SAMPLE_PRODUCTS = 25
 
 _SIZE_OPTIONS = {
     "taille", "size", "pointure", "shoe size", "sizes", "eu", "uk", "us",
@@ -90,15 +105,18 @@ def infer_size_system(values: list[str]) -> tuple[SizeSystem, bool]:
         if match:
             numbers.append(float(match.group().replace(",", ".")))
 
-    if not numbers:
-        return SizeSystem.UNKNOWN, False
-
-    # Un systeme explicite dans les libelles tranche immediatement.
+    # Un systeme explicite dans les libelles tranche immediatement, meme sans
+    # echantillon numerique suffisant.
     joined = " ".join(str(v).upper() for v in values)
     for token, system in (("EU", SizeSystem.EU), ("UK", SizeSystem.UK), ("US", SizeSystem.US)):
         if re.search(rf"\b{token}\b", joined):
             return system, True
 
+    if not numbers:
+        return SizeSystem.UNKNOWN, False
+
+    # Une pointure >= 34 est concluante en soi: aucun systeme US ou UK ne monte
+    # si haut. Pas besoin d'un gros echantillon pour l'affirmer.
     median = statistics.median(numbers)
     if median >= 34:
         return SizeSystem.EU, True
@@ -120,30 +138,69 @@ def _extract_size_values(products: list[dict]) -> list[str]:
             continue
         for variant in product.get("variants") or []:
             value = variant.get(f"option{position}")
-            if value:
+            # Une valeur sans chiffre est une taille de vetement, pas une pointure.
+            if value and any(ch.isdigit() for ch in str(value)):
                 values.append(str(value))
     return values
+
+
+def _hosts_to_try(domain: str) -> list[str]:
+    """Domaine nu puis prefixe www.
+
+    Certaines boutiques n'ont un certificat valide que pour `www.`: le domaine nu
+    echoue alors sur une erreur SSL de nom d'hote, et la boutique serait perdue
+    pour une raison qui n'a rien a voir avec sa plateforme.
+    """
+    clean = domain.replace("https://", "").replace("http://", "").rstrip("/")
+    if clean.startswith("www."):
+        return [clean, clean[4:]]
+    return [clean, f"www.{clean}"]
+
+
+def _fetch_page(fetcher, url: str) -> tuple[str, dict[str, str]]:
+    """Corps et en-tetes, quel que soit le fetcher fourni."""
+    if hasattr(fetcher, "get_text_and_headers"):
+        return fetcher.get_text_and_headers(url)
+    return fetcher.get_text(url), {}
 
 
 def probe(domain: str, fetcher) -> Probe:
     """Sonde un domaine et renvoie ce qui a ete constate.
 
-    `fetcher` doit exposer `get_json` et `get_text`. Deux a trois requetes par
-    domaine: c'est une operation de decouverte, pas un crawl.
+    Deux a trois requetes par domaine: c'est une operation de decouverte, pas un
+    crawl. Le domaine est retente avec `www.` si le premier essai echoue, un
+    certificat valide seulement pour `www.` etant une cause frequente de faux
+    negatif.
     """
-    base = domain if domain.startswith("http") else f"https://{domain}"
-    result = Probe(domain=domain.replace("https://", "").replace("http://", "").rstrip("/"))
+    hosts = _hosts_to_try(domain)
+    result = Probe(domain=hosts[0])
+
+    for index, host in enumerate(hosts):
+        attempt = _probe_host(host, fetcher)
+        if attempt.platform or attempt.reachable:
+            attempt.domain = host
+            if index:
+                attempt.evidence.append("via www.")
+            return attempt
+        result = attempt
+        result.domain = hosts[0]
+    return result
+
+
+def _probe_host(host: str, fetcher) -> Probe:
+    base = f"https://{host}"
+    result = Probe(domain=host)
 
     # Shopify d'abord: l'endpoint est franc, une seule requete suffit a conclure.
     try:
-        payload = fetcher.get_json(f"{base}/products.json?limit=5")
+        payload = fetcher.get_json(f"{base}/products.json?limit={SAMPLE_PRODUCTS}")
         result.reachable = True
         if isinstance(payload, dict) and isinstance(payload.get("products"), list):
             products = payload["products"]
             result.platform = "shopify"
             result.products_seen = len(products)
             result.evidence.append("/products.json")
-            result.size_values = _extract_size_values(products)[:40]
+            result.size_values = _extract_size_values(products)[:60]
             result.size_system, result.size_system_confident = infer_size_system(
                 result.size_values
             )
@@ -153,14 +210,23 @@ def probe(domain: str, fetcher) -> Probe:
     except Exception as exc:  # noqa: BLE001
         result.error = str(exc)
 
-    # Sinon on regarde la page d'accueil: marqueurs de plateforme et site_id SFCC.
+    # Sinon on regarde la page d'accueil: en-tetes d'abord, HTML ensuite.
     try:
-        html = fetcher.get_text(base)
+        html, headers = _fetch_page(fetcher, base)
         result.reachable = True
         result.error = ""
     except Exception as exc:  # noqa: BLE001
         if not result.reachable:
             result.error = str(exc)
+        return result
+
+    server = " ".join(
+        headers.get(key, "") for key in ("powered-by", "server", "x-powered-by")
+    ).lower()
+    if any(key in headers for key in _SHOPIFY_HEADERS) or "shopify" in server:
+        result.platform = "shopify"
+        result.evidence.append("en-tetes shopify")
+        result.evidence.append("/products.json desactive")
         return result
 
     if any(marker in html for marker in _DEMANDWARE_MARKERS):
