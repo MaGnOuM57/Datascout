@@ -249,6 +249,20 @@ def cmd_shop(args) -> int:
     return 0
 
 
+def cmd_review(args) -> int:
+    from . import db as database
+    from .review import ReviewService, serve
+
+    conn = database.connect(args.db)
+    pending = ReviewService(conn).counts()["pending"]
+    if not pending:
+        print("file vide — lancer un passage de crawl d'abord")
+        return 1
+    print(f"{pending} candidats en attente")
+    serve(conn, port=args.port)
+    return 0
+
+
 def cmd_merchants(args) -> int:
     from .connectors import registry
 
@@ -311,6 +325,13 @@ def build_parser() -> argparse.ArgumentParser:
     shop_cmd.add_argument("--append", help="ajoute les nouveaux domaines a ce fichier")
     add_common(shop_cmd)
     shop_cmd.set_defaults(func=cmd_shop)
+
+    review_cmd = subparsers.add_parser(
+        "review", help="ouvre la file de validation au clavier"
+    )
+    review_cmd.add_argument("--db", default="sneakerarb.db")
+    review_cmd.add_argument("--port", type=int, default=8765)
+    review_cmd.set_defaults(func=cmd_review)
 
     merchants_cmd = subparsers.add_parser(
         "merchants", help="etat du registre: exploitables et champs a completer"

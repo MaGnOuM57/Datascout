@@ -12,7 +12,7 @@ changer en aval.
 python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
 python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
 python3 demo_dashboard.py                    # tableau de bord HTML (donnees synthetiques)
-python3 -m unittest discover -s tests -t .   # 280 tests, stdlib uniquement
+python3 -m unittest discover -s tests -t .   # 302 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -124,6 +124,33 @@ D'ou la table `validation`: chaque decision est un **label**, pas un log.
 qui autorise a relever le seuil d'auto-approbation — la tranche haute ou l'on n'a
 jamais rejete peut passer sans validation. C'est le seul chemin de 10 a 50
 paires/semaine sans y passer plus de temps.
+
+```
+python3 -m sneakerarb.cli review --db sneakerarb.db
+```
+
+Serveur local (127.0.0.1 uniquement: il manipule des decisions d'achat, il n'a rien
+a faire sur un reseau), interface au clavier, tout ce qui decide sur un seul ecran —
+pas de scroll, pas de clic, pas de navigation.
+
+| touche | action |
+|---|---|
+| `A` / `→` | accepter |
+| `R` / `←` | rejeter |
+| `1`-`5` | rejeter avec motif: reference, taille, rayon, prix perime, autre |
+| `U` | annuler la derniere decision |
+
+Le motif de rejet n'est pas decoratif: sa repartition dit **ou** le matcher se
+trompe. Beaucoup de `wrong_size` pointe une charte de pointures a corriger,
+beaucoup de `price_stale` pointe une frequence de crawl trop basse.
+
+`U` existe parce qu'a 5 secondes par item la faute de frappe est la norme, pas
+l'exception — et l'annulation **supprime le label**, sinon la precision serait
+calculee sur une decision annulee.
+
+`ReviewService.auto_approve_threshold()` ne releve le seuil que sur une tranche
+sans **aucun** rejet et avec au moins 30 decisions. Automatiser sur trois
+validations reviendrait a automatiser une intuition.
 
 ## Connecteurs
 
@@ -256,7 +283,8 @@ sneakerarb/
   market.py             sources de cotation: fixtures + client StockX
   sales.py              historique de ventes -> liquidite par variante
   dashboard.py          rendu HTML autonome, grille taille par taille
-  cli.py                discover / shop / merchants / calibrate / collect / dashboard
+  review.py             file de validation: service, API, interface clavier
+  cli.py                discover / shop / merchants / calibrate / collect / dashboard / review
   sources/stockx_web.py collecte d'attente depuis les fiches produit
   sources/shop_app.py   decouverte de marchands par reference (canal Shop)
   pipeline.py           chaine complete, catalogue -> file de validation
@@ -271,7 +299,7 @@ sneakerarb/
     registry.py         registre marchands, etat de completude
   data/size_charts.json tables de correspondance par marque
   data/eu_candidates.json  ~50 enseignes EU a sonder (non verifiees)
-tests/                  280 tests
+tests/                  302 tests
 demo.py                 effet de la fenetre de retour sur la decision
 demo_pipeline.py        passage de crawl complet sur marchands fictifs
 demo_dashboard.py       tableau de bord d'exemple (ventes synthetiques)
@@ -383,9 +411,9 @@ Par ordre de valeur:
 3. **Diff de sitemap** — aujourd'hui le crawl pagine le catalogue. Detecter les
    changements de prix/stock par diff de sitemap divise le nombre de requetes d'un
    ordre de grandeur, donc le budget.
-4. **Interface de validation** — pensee pour 5 secondes par item: photos cote a cote,
-   style code, grille de tailles, accept/reject au clavier. C'est le plafond de
-   debit du systeme, pas le crawl.
+4. **Photos dans la file de validation** — l'interface est en place, mais elle
+   n'affiche pas encore les visuels cote a cote. C'est ce qui manque pour trancher
+   un coloris douteux sans ouvrir la fiche.
 5. **Pool Vinted** — le suivi d'un cluster modele+taille donne la distribution des
    prix de clearing et le time-to-sale en Europe, la ou le carnet StockX est vide sur
    les GR anciennes. Suivre la **transition de statut** (vendu vs retire), pas la
