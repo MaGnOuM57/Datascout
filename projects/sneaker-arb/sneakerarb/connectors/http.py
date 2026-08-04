@@ -1,0 +1,123 @@
+"""Couche HTTP: budget de crawl, cadencage, fixtures.
+
+Le budget n'est pas une precaution d'ingenieur, c'est une contrainte economique.
+A 1-3 $/1000 requetes chez un fournisseur d'unlock, 100k requetes/jour coutent plus
+cher que la marge mensuelle du modele. Un crawl qui n'est pas plafonne est un crawl
+qui mange le P&L, donc le plafond est dans le code et pas dans les bonnes intentions.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+from .base import FetchError
+
+USER_AGENT = "sneaker-arb/0.1 (inventory tooling; contact via merchant account)"
+
+
+class BudgetExhausted(RuntimeError):
+    """Plafond de requetes atteint. On s'arrete: le passage suivant reprendra."""
+
+
+@dataclass
+class CrawlBudget:
+    """Plafond de requetes d'un passage, et son cout.
+
+    `cost_per_1k` reste a 0 pour un acces direct (traine Shopify/SFCC, sans
+    anti-bot) et se renseigne des qu'on passe par un fournisseur.
+    """
+
+    max_requests: int = 5_000
+    cost_per_1k: float = 0.0
+    spent: int = 0
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.max_requests - self.spent)
+
+    @property
+    def cost(self) -> float:
+        return round(self.spent * self.cost_per_1k / 1000, 4)
+
+    def charge(self, n: int = 1) -> None:
+        if self.spent + n > self.max_requests:
+            raise BudgetExhausted(
+                f"plafond atteint: {self.spent}/{self.max_requests} requetes "
+                f"({self.cost:.2f} EUR)"
+            )
+        self.spent += n
+
+
+@dataclass
+class HttpFetcher:
+    """Fetcher urllib, cadence et plafonne. Aucune dependance externe.
+
+    Volontairement lent par defaut: sur ce modele, la couverture bat la vitesse.
+    On ne se bat pas contre un bot a 200 ms, on ratisse un catalogue une fois par
+    heure.
+    """
+
+    budget: CrawlBudget = field(default_factory=CrawlBudget)
+    min_interval: float = 1.0  # secondes entre deux requetes vers un meme hote
+    timeout: float = 20.0
+    max_retries: int = 3
+    user_agent: str = USER_AGENT
+    _last_request: float = field(default=0.0, repr=False)
+
+    def get_json(self, url: str) -> dict | list:
+        self.budget.charge()
+        self._wait()
+
+        last_error: Exception | None = None
+        for attempt in range(self.max_retries):
+            try:
+                return self._request(url)
+            except urllib.error.HTTPError as exc:
+                # 4xx hors 429: la ressource n'existe pas ou est refusee, reessayer
+                # ne fera que consommer du budget.
+                if exc.code != 429 and 400 <= exc.code < 500:
+                    raise FetchError(f"{url}: HTTP {exc.code}") from exc
+                last_error = exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
+
+            if attempt < self.max_retries - 1:
+                time.sleep(2**attempt)
+
+        raise FetchError(f"{url}: {last_error}") from last_error
+
+    def _wait(self) -> None:
+        elapsed = time.monotonic() - self._last_request
+        if self._last_request and elapsed < self.min_interval:
+            time.sleep(self.min_interval - elapsed)
+        self._last_request = time.monotonic()
+
+    def _request(self, url: str) -> dict | list:
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+
+@dataclass
+class FixtureFetcher:
+    """Fetcher de test: sert des payloads en memoire.
+
+    Permet de valider un parseur sans dependre de la disponibilite ni de la bonne
+    volonte d'un site tiers.
+    """
+
+    payloads: dict[str, dict | list] = field(default_factory=dict)
+    requested: list[str] = field(default_factory=list)
+
+    def get_json(self, url: str) -> dict | list:
+        self.requested.append(url)
+        if url not in self.payloads:
+            raise FetchError(f"{url}: absent des fixtures")
+        return self.payloads[url]

@@ -3,13 +3,15 @@
 Noyau de decision d'un scanner d'arbitrage sneakers: reperer du stock retail ancien
 solde, l'apparier a une variante StockX taille par taille, et decider a l'achat.
 
-Ce depot contient le **coeur** du pipeline (referentiel, appariement, pricing,
-scoring, schema). Les connecteurs marchands et le client StockX ne sont pas encore
-ecrits: voir [Reste a faire](#reste-a-faire).
+Le pipeline tourne de bout en bout — catalogue marchand jusqu'a la file de
+validation — sans reseau ni cle API. Le client StockX est ecrit mais pas branche
+(cle en attente): la source de marche est un adaptateur, on la substitue sans rien
+changer en aval.
 
 ```
-python3 demo.py                              # pipeline de bout en bout
-python3 -m unittest discover -s tests -t .   # 109 tests, stdlib uniquement
+python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
+python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
+python3 -m unittest discover -s tests -t .   # 161 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -122,6 +124,34 @@ qui autorise a relever le seuil d'auto-approbation — la tranche haute ou l'on 
 jamais rejete peut passer sans validation. C'est le seul chemin de 10 a 50
 paires/semaine sans y passer plus de temps.
 
+## Connecteurs
+
+Shopify et SFCC d'abord, et ce n'est pas un choix de confort: **la difficulte
+anti-bot est inversement correlee a l'interet du stock**. Du vieux stock solde
+taille par taille ne traine pas chez Nike.com, il traine chez les boutiques
+moyennes — qui tournent massivement sur ces deux plateformes et exposent leur stock
+par variante en JSON. Les sites sous Datadome viennent plus tard, via fournisseur,
+quand le modele finance son infra.
+
+Les deux pieges reels, couverts par les tests:
+
+- **Shopify** — se fier a `option1` pour la taille est faux des qu'une boutique met
+  la couleur en premier, et ca produit des « tailles » du genre `Noir`. Le
+  connecteur localise l'option de pointure via le tableau `options`.
+- **SFCC** — les tailles sont codees (`425`, `090`). Le libelle lisible vit dans
+  `variation_attributes`, pas dans la variante. Lire `variation_values` sans faire
+  la jointure produit des pointures fantaisistes.
+
+Dans les deux cas, un stock indetermine est traite comme **indisponible**: supposer
+du stock produit des candidats qu'on ne peut pas acheter. Et les ruptures sont
+enregistrees, jamais jetees — c'est leur accumulation qui fait la courbe de
+rarefaction.
+
+`CrawlBudget` plafonne les requetes d'un passage et en chiffre le cout. A
+1-3 $/1000 requetes chez un fournisseur d'unlock, 100k requetes/jour coutent plus
+cher que la marge mensuelle: le plafond est dans le code, pas dans les bonnes
+intentions.
+
 ## Structure
 
 ```
@@ -132,10 +162,19 @@ sneakerarb/
   resolver.py           fiche marchand -> variante canonique, ou rejet motive
   pricing.py            cout d'achat livre et payout net par plateforme
   scoring.py            filtres de liquidite, marge, esperance sous option
+  market.py             sources de cotation: fixtures + client StockX
+  pipeline.py           chaine complete, catalogue -> file de validation
   db.py                 acces SQLite, rollups, signaux
+  connectors/
+    base.py             contrat commun, config marchand, stats de passage
+    http.py             budget de crawl, cadencage, fixtures
+    shopify.py          /products.json par variante
+    sfcc.py             OCAPI, avec jointure des codes de taille
+    categories.py       detection du rayon homme/femme/enfant
   data/size_charts.json tables de correspondance par marque
-tests/                  109 tests
-demo.py                 pipeline de bout en bout sur des fiches fictives
+tests/                  161 tests
+demo.py                 effet de la fenetre de retour sur la decision
+demo_pipeline.py        passage de crawl complet sur marchands fictifs
 ```
 
 Aucune dependance externe: stdlib Python 3.11+.
@@ -155,23 +194,38 @@ le scoring dans le sens dangereux (marge surestimee).
 - Les tables de pointures de `data/size_charts.json` se corrigent **la** et nulle
   part ailleurs.
 
+## Point ouvert: d'ou vient le volume de ventes
+
+Les gates de liquidite reposent sur `sales_90d` et `last_sale_days`. L'API publique
+StockX documente clairement bid et ask; le **volume de ventes** l'est beaucoup
+moins. A verifier des le premier appel reel, parce que c'est structurant:
+
+- Si le volume est expose, `market.py` le mappe deja et rien ne bouge.
+- Sinon il faut le reconstituer: soit depuis notre propre serie `market_snapshot`
+  (rythme de disparition des asks), soit depuis les ventes conclues eBay, qui ont
+  l'avantage d'etre de vraies transactions.
+
+En attendant, `sales_90d = 0` fait echouer la gate et le candidat est ecarte. C'est
+le comportement voulu: mieux vaut ne rien acheter que d'acheter a l'aveugle. Le
+mapping est isole dans `StockXClient._to_variant_market` et `_variant_matches` —
+c'est la seule zone a recalibrer a la reception de la cle.
+
 ## Reste a faire
 
 Par ordre de valeur:
 
-1. **Client StockX** — API officielle (`developer.stockx.com`, OAuth2 + cle API,
-   1-2 semaines de validation). Le scraping direct est derriere Cloudflare et
-   cassera en permanence.
-2. **Connecteurs marchands** — commencer par la traine Shopify/SFCC, qui expose le
-   stock par variante en JSON sans anti-bot serieux. La difficulte anti-bot est
-   inversement correlee a l'interet du stock: le vieux stock solde n'est pas chez
-   Nike.com. Les sites sous Datadome viennent plus tard, via fournisseur, quand le
-   modele finance son infra.
-3. **Discipline de budget de crawl** — a 1-3 $/1000 requetes chez un fournisseur
-   d'unlock, 100k requetes/jour coutent plus cher que la marge mensuelle. Diff de
-   sitemap et pagination de categories plutot que polling par produit.
+1. **Brancher la cle StockX** — le client est ecrit (OAuth2 client-credentials,
+   recherche par style code, market data par variante) mais n'a jamais tourne
+   contre l'API reelle. Recalibrer le mapping, puis lever le point ci-dessus.
+2. **Marchands reels** — les connecteurs sont testes sur fixtures. Ajouter des
+   `MerchantConfig` avec les vraies `return_window_days` (la donnee qui pese le
+   plus lourd dans le score) et verifier le format de taille de chaque boutique.
+3. **Diff de sitemap** — aujourd'hui le crawl pagine le catalogue. Detecter les
+   changements de prix/stock par diff de sitemap divise le nombre de requetes d'un
+   ordre de grandeur, donc le budget.
 4. **Interface de validation** — pensee pour 5 secondes par item: photos cote a cote,
-   style code, grille de tailles, accept/reject au clavier.
+   style code, grille de tailles, accept/reject au clavier. C'est le plafond de
+   debit du systeme, pas le crawl.
 5. **Pool Vinted** — le suivi d'un cluster modele+taille donne la distribution des
    prix de clearing et le time-to-sale en Europe, la ou le carnet StockX est vide sur
    les GR anciennes. Suivre la **transition de statut** (vendu vs retire), pas la
