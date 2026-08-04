@@ -3,7 +3,7 @@
     python3 bootstrap.py
 
 Verifie l'environnement, lance les tests, sonde les marchands, et ecrit un rapport
-unique dans `rapport.txt`. Rien a interpreter: le fichier se recolle tel quel.
+unique dans `RAPPORT.TXT`. Rien a interpreter: le fichier se recolle tel quel.
 
 Chaque etape est isolee - une etape qui echoue n'empeche pas les suivantes, et son
 echec est lui-meme une information (un reseau qui bloque, un Python trop ancien,
@@ -181,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stockx", help="URL d'une fiche produit, ou fichier HTML local")
     parser.add_argument("--brand", default="adidas")
     parser.add_argument("--merchants", default="merchants.json")
-    parser.add_argument("--out", default="rapport.txt")
+    parser.add_argument("--out", default="RAPPORT.TXT")
     parser.add_argument("--skip-network", action="store_true")
     args = parser.parse_args(argv)
 

@@ -1,0 +1,48 @@
+SNEAKER-ARB — mode d'emploi
+===========================
+
+1. Decompresse le fichier zip (clic droit > Extraire tout).
+
+2. Ouvre le dossier decompresse.
+
+3. Double-clique sur :
+
+      LANCER-WINDOWS.bat     si tu es sur Windows
+      LANCER-MAC.command     si tu es sur Mac
+
+   Sur Mac, si le systeme refuse de l'ouvrir : clic droit sur le fichier >
+   Ouvrir > Ouvrir quand meme.
+
+4. Une fenetre noire s'ouvre et fait defiler du texte pendant 2 a 4 minutes.
+   C'est normal. Elle teste le programme et va voir quelles boutiques
+   repondent.
+
+5. Quand c'est fini, un fichier RAPPORT.TXT apparait dans le meme dossier.
+   Ouvre-le, copie tout, colle-le dans la conversation.
+
+C'est tout. Rien a installer.
+
+
+SI CA NE MARCHE PAS
+-------------------
+
+"Python n'est pas reconnu" ou rien ne se passe :
+   Python n'est pas installe. Va sur https://www.python.org/downloads/
+   Telecharge la derniere version. A l'installation sur Windows, COCHE LA
+   CASE "Add Python to PATH" en bas de la premiere fenetre. Puis relance
+   le fichier LANCER.
+
+La fenetre se ferme trop vite pour lire :
+   Ce n'est pas grave, le RAPPORT.TXT est quand meme ecrit dans le dossier.
+
+
+CE QUE FAIT LE PROGRAMME
+------------------------
+
+Il cherche des paires de sneakers encore en vente chez des boutiques en
+ligne, taille par taille, et calcule si le prix de revente depasse le prix
+d'achat une fois tous les frais deduits.
+
+Pour l'instant il tourne a vide : il lui manque les donnees de vente StockX
+(la cle API est en cours de demande). Le rapport sert a verifier que la base
+fonctionne et a savoir quelles boutiques sont exploitables.
