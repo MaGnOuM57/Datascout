@@ -9,10 +9,11 @@ validation — sans reseau ni cle API. Le client StockX est ecrit mais pas branc
 changer en aval.
 
 ```
+python3 bootstrap.py                         # installe, teste, sonde, ecrit rapport.txt
 python3 demo.py                              # decision sur une paire, effet de la fenetre de retour
 python3 demo_pipeline.py                     # crawl -> file de validation -> rarefaction
 python3 demo_dashboard.py                    # tableau de bord HTML (donnees synthetiques)
-python3 -m unittest discover -s tests -t .   # 302 tests, stdlib uniquement
+python3 -m unittest discover -s tests -t .   # 309 tests, stdlib uniquement
 ```
 
 ## Le modele en trois decisions
@@ -299,10 +300,11 @@ sneakerarb/
     registry.py         registre marchands, etat de completude
   data/size_charts.json tables de correspondance par marque
   data/eu_candidates.json  ~50 enseignes EU a sonder (non verifiees)
-tests/                  302 tests
+tests/                  309 tests
 demo.py                 effet de la fenetre de retour sur la decision
 demo_pipeline.py        passage de crawl complet sur marchands fictifs
 demo_dashboard.py       tableau de bord d'exemple (ventes synthetiques)
+bootstrap.py            installation et diagnostic en une commande
 ```
 
 Aucune dependance externe: stdlib Python 3.11+.

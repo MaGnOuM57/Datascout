@@ -331,5 +331,69 @@ class TestMerchantConfig(unittest.TestCase):
         self.assertEqual(config.size_system, SizeSystem.UK)
 
 
+
+
+class TestRetryPolicy(unittest.TestCase):
+    def _url_error(self, reason):
+        import urllib.error
+
+        return urllib.error.URLError(reason)
+
+    def test_timeouts_are_retried(self):
+        from sneakerarb.connectors.http import _is_transient
+
+        self.assertTrue(_is_transient(self._url_error(TimeoutError())))
+
+    def test_connection_reset_is_retried(self):
+        from sneakerarb.connectors.http import _is_transient
+
+        self.assertTrue(_is_transient(self._url_error(ConnectionResetError())))
+
+    def test_dns_failure_is_not_retried(self):
+        # Un domaine mort ne ressuscite pas en 2 secondes: insister coute le
+        # backoff a chaque candidat obsolete de la liste.
+        import socket
+
+        from sneakerarb.connectors.http import _is_transient
+
+        self.assertFalse(_is_transient(self._url_error(socket.gaierror())))
+
+    def test_connection_refused_is_not_retried(self):
+        from sneakerarb.connectors.http import _is_transient
+
+        self.assertFalse(_is_transient(self._url_error(ConnectionRefusedError())))
+
+    def test_proxy_tunnel_refusal_is_not_retried(self):
+        # Erreur reelle d'un proxy filtrant: OSError nu, sans errno.
+        from sneakerarb.connectors.http import _is_transient
+
+        error = self._url_error(OSError("Tunnel connection failed: 403 Forbidden"))
+        self.assertFalse(_is_transient(error))
+
+
+class TestRateLimitIsPerHost(unittest.TestCase):
+    def test_different_hosts_do_not_wait_for_each_other(self):
+        import time
+
+        from sneakerarb.connectors.http import HttpFetcher
+
+        fetcher = HttpFetcher(min_interval=5.0)
+        started = time.monotonic()
+        for index in range(6):
+            fetcher._wait(f"https://shop{index}.example/products.json")
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_same_host_is_still_paced(self):
+        import time
+
+        from sneakerarb.connectors.http import HttpFetcher
+
+        fetcher = HttpFetcher(min_interval=0.2)
+        started = time.monotonic()
+        fetcher._wait("https://shop.example/a")
+        fetcher._wait("https://shop.example/b")
+        self.assertGreaterEqual(time.monotonic() - started, 0.2)
+
+
 if __name__ == "__main__":
     unittest.main()

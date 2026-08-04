@@ -8,15 +8,38 @@ qui mange le P&L, donc le plafond est dans le code et pas dans les bonnes intent
 
 from __future__ import annotations
 
+import errno
 import json
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
 from .base import FetchError
 
 USER_AGENT = "sneaker-arb/0.1 (inventory tooling; contact via merchant account)"
+
+
+# Liste blanche volontaire: on ne reessaie que ce dont on sait que ca peut aboutir.
+# L'inverse (reessayer par defaut) coute cher sur un sondage de 50 domaines dont
+# plusieurs sont morts, refuses ou filtres - chaque tentative inutile ajoute son
+# backoff. DNS introuvable, connexion refusee, tunnel proxy refuse: l'etat ne
+# changera pas dans les secondes qui suivent.
+_TRANSIENT_ERRNOS = {errno.ETIMEDOUT, errno.ECONNRESET, errno.EAGAIN, errno.EPIPE}
+
+
+def _is_transient(error: urllib.error.URLError) -> bool:
+    """Vrai si reessayer a une chance d'aboutir."""
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(reason, ConnectionResetError):
+        return True
+    if isinstance(reason, OSError) and reason.errno in _TRANSIENT_ERRNOS:
+        return True
+    return False
 
 
 class BudgetExhausted(RuntimeError):
@@ -66,14 +89,14 @@ class HttpFetcher:
     timeout: float = 20.0
     max_retries: int = 3
     user_agent: str = USER_AGENT
-    _last_request: float = field(default=0.0, repr=False)
+    _last_request: dict[str, float] = field(default_factory=dict, repr=False)
 
     def get_json(self, url: str) -> dict | list:
         return json.loads(self.get_text(url, accept="application/json"))
 
     def get_text(self, url: str, accept: str = "text/html,application/xhtml+xml") -> str:
         self.budget.charge()
-        self._wait()
+        self._wait(url)
 
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
@@ -85,7 +108,15 @@ class HttpFetcher:
                 if exc.code != 429 and 400 <= exc.code < 500:
                     raise FetchError(f"{url}: HTTP {exc.code}") from exc
                 last_error = exc
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except urllib.error.URLError as exc:
+                # Un domaine qui n'existe pas ou qui refuse la connexion ne
+                # deviendra pas joignable en reessayant. Sur une liste de 50
+                # candidats dont plusieurs sont morts, insister coute des minutes
+                # d'attente pour un resultat connu d'avance.
+                if not _is_transient(exc):
+                    raise FetchError(f"{url}: {exc.reason}") from exc
+                last_error = exc
+            except (TimeoutError, json.JSONDecodeError) as exc:
                 last_error = exc
 
             if attempt < self.max_retries - 1:
@@ -93,11 +124,19 @@ class HttpFetcher:
 
         raise FetchError(f"{url}: {last_error}") from last_error
 
-    def _wait(self) -> None:
-        elapsed = time.monotonic() - self._last_request
-        if self._last_request and elapsed < self.min_interval:
-            time.sleep(self.min_interval - elapsed)
-        self._last_request = time.monotonic()
+    def _wait(self, url: str) -> None:
+        """Cadence **par hote**: la politesse se doit a un serveur, pas au monde.
+
+        Un intervalle global ferait payer 2 s a chaque domaine d'un sondage qui en
+        touche 50 differents une seule fois - deux minutes d'attente pour rien.
+        """
+        host = urllib.parse.urlparse(url).netloc
+        previous = self._last_request.get(host)
+        if previous is not None:
+            elapsed = time.monotonic() - previous
+            if elapsed < self.min_interval:
+                time.sleep(self.min_interval - elapsed)
+        self._last_request[host] = time.monotonic()
 
     def _request(self, url: str, accept: str) -> str:
         request = urllib.request.Request(
